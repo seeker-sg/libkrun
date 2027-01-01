@@ -295,10 +295,10 @@ impl Fs {
         };
         cfg.entry_timeout = entry_timeout;
         self.cached_attr_timeout = attr_timeout;
-        // Requester ownership is context-dependent, so attributes stay uncached.
-        if !matches!(cfg.semantics, PermissionSemantics::LinuxSimplified) {
-            cfg.attr_timeout = attr_timeout;
-        }
+        // With `LinuxSimplified`, a process may see the owner another one was told until the
+        // timeout expires. It can still do what its own ownership allows: before denying access
+        // based on cached attributes, Linux asks again on behalf of the process.
+        cfg.attr_timeout = attr_timeout;
         true
     }
 
@@ -707,14 +707,18 @@ mod tests {
 
     #[test]
     #[cfg(not(target_os = "linux"))]
-    fn simplified_semantics_keep_attributes_uncached() {
+    fn simplified_semantics_cache_attributes_only_when_asked() {
         let mut fs = filesystem(Some("/".into()));
         assert!(fs.set_permission_semantics(PermissionSemantics::LinuxSimplified));
+        assert_eq!(
+            fs.passthrough_cfg.as_ref().unwrap().attr_timeout,
+            Duration::ZERO
+        );
         let attr_timeout = Duration::from_millis(123);
         assert!(fs.set_cache_timeouts(Duration::from_secs(1), attr_timeout));
         assert_eq!(
             fs.passthrough_cfg.as_ref().unwrap().attr_timeout,
-            Duration::ZERO
+            attr_timeout
         );
 
         assert!(fs.set_permission_semantics(PermissionSemantics::LinuxComplete));
